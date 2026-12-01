@@ -1030,3 +1030,51 @@ fn handoff_names_rank_only_when_prefill_named_it() {
         "disagg_prefill_dp_rank must be a DP rank",
     );
 }
+
+#[test]
+fn the_prompt_codec_writes_the_message_prost_writes() {
+    use dynamo_sidecar_common::v14::encode_prompt_request;
+    use prost_v14::Message;
+
+    let ids = vec![
+        0,
+        127,
+        128,
+        16_383,
+        16_384,
+        2_097_151,
+        2_097_152,
+        i64::MAX,
+        -1,
+    ];
+    let input_ids = |value| Some(pb::TokenIdsOrList { value: Some(value) });
+    // `rid` is field 2 and `input_ids` is field 3, so prost writes the prompt last as well and
+    // the bytes are identical.
+    let prompt_last = pb::GenerateRequest {
+        rid: Some(pb::StringOrList {
+            value: Some(pb::string_or_list::Value::One("request-1".to_string())),
+        }),
+        input_ids: input_ids(pb::token_ids_or_list::Value::One(pb::TokenIds { ids })),
+        ..Default::default()
+    };
+    // `stream` is field 4: the codec writes it ahead of the prompt. Same message.
+    let prompt_moved = pb::GenerateRequest {
+        stream: Some(true),
+        ..prompt_last.clone()
+    };
+    // A batch of prompts is left to prost.
+    let batch = pb::GenerateRequest {
+        input_ids: input_ids(pb::token_ids_or_list::Value::Many(Default::default())),
+        ..prompt_moved.clone()
+    };
+    for (request, same_bytes) in [(prompt_last, true), (prompt_moved, false), (batch, true)] {
+        let mut bytes = Vec::new();
+        encode_prompt_request::<TokenIdsPrompt>(request.clone(), &mut bytes);
+        assert_eq!(bytes.len(), request.encoded_len());
+        assert_eq!(
+            pb::GenerateRequest::decode(bytes.as_slice()).unwrap(),
+            request
+        );
+        assert_eq!(bytes == request.encode_to_vec(), same_bytes);
+    }
+}
