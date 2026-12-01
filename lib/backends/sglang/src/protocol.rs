@@ -11,7 +11,6 @@ use dynamo_backend_common::{
 };
 use serde_json::{Map, Value};
 
-use dynamo_sidecar_common::packed_ids::key;
 use dynamo_sidecar_common::v14::PromptField;
 
 use crate::client;
@@ -1044,7 +1043,7 @@ pub(crate) struct TokenIdsPrompt;
 impl PromptField for TokenIdsPrompt {
     type Request = pb::GenerateRequest;
     type Id = i64;
-    const PATH: &'static [u8] = &[key(3), key(1), key(1)];
+    const PATH: &'static [u32] = &[3, 1, 1];
 
     fn take_ids(request: &mut pb::GenerateRequest) -> Option<Vec<i64>> {
         match request.input_ids.take() {

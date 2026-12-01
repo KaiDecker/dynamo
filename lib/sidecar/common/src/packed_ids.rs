@@ -9,6 +9,7 @@
 //! `put_packed_ids` writes the same bytes after sizing the ids once.
 
 use bytes::BufMut;
+use prost::encoding::{WireType, encode_key, encode_varint, encoded_len_varint, key_len};
 
 /// A token id as a generated message holds it.
 pub trait PackedId: Copy {
@@ -31,63 +32,42 @@ impl PackedId for i64 {
     }
 }
 
-/// The one-byte key of length-delimited field `number` (1 to 15), for a `put_packed_ids` path.
-pub const fn key(number: u8) -> u8 {
-    assert!(number >= 1 && number <= 15);
-    (number << 3) | 2
-}
-
-/// Most message fields a `put_packed_ids` path may put around the packed field.
-const MAX_MESSAGES: usize = 4;
-
 /// Write `ids` as a packed varint field nested in message fields.
 ///
-/// `path` holds the keys (see [`key`]) of the fields from the outermost message field to the
-/// packed field itself. The bytes are what prost writes for the same fields: the enclosing
-/// messages are always present, and an empty `ids` leaves the packed field out.
-pub fn put_packed_ids<T: PackedId>(path: &[u8], ids: &[T], dst: &mut impl BufMut) {
-    let (&ids_key, messages) = path.split_last().expect("a path names the packed field");
-    assert!(messages.len() <= MAX_MESSAGES);
-    let packed: usize = ids.iter().map(|&id| varint_len(id.varint())).sum();
-
-    // Lengths of the message fields' contents, innermost first.
-    let mut lengths = [0usize; MAX_MESSAGES];
-    let mut inner = if ids.is_empty() {
+/// `path` holds the field numbers from the outermost message field to the packed field itself.
+/// The bytes are what prost writes for the same fields: the enclosing messages are always
+/// present, and an empty `ids` leaves the packed field out.
+pub fn put_packed_ids<T: PackedId>(path: &[u32], ids: &[T], dst: &mut impl BufMut) {
+    let (&ids_field, messages) = path.split_last().expect("a path names the packed field");
+    let packed: usize = ids.iter().map(|&id| encoded_len_varint(id.varint())).sum();
+    let ids_len = if ids.is_empty() {
         0
     } else {
-        1 + varint_len(packed as u64) + packed
+        field_len(ids_field, packed)
     };
-    for length in lengths.iter_mut().take(messages.len()) {
-        *length = inner;
-        inner = 1 + varint_len(inner as u64) + inner;
-    }
-    for (&message_key, &length) in messages.iter().zip(lengths[..messages.len()].iter().rev()) {
-        dst.put_u8(message_key);
-        put_varint(length as u64, dst);
+    for (depth, &field) in messages.iter().enumerate() {
+        // A message holds the messages nested in it, around the ids.
+        let content = messages[depth + 1..]
+            .iter()
+            .rev()
+            .fold(ids_len, |len, &inner| field_len(inner, len));
+        encode_key(field, WireType::LengthDelimited, dst);
+        encode_varint(content as u64, dst);
     }
     if ids.is_empty() {
         return;
     }
-    dst.put_u8(ids_key);
-    put_varint(packed as u64, dst);
+    encode_key(ids_field, WireType::LengthDelimited, dst);
+    encode_varint(packed as u64, dst);
     let mut bytes = vec![0u8; packed + PACK_SLACK];
     let written = pack_varints(ids, &mut bytes);
     debug_assert_eq!(written, packed);
     dst.put_slice(&bytes[..packed]);
 }
 
-/// Bytes of `value` as a varint: one per started 7 bits.
-#[inline]
-fn varint_len(value: u64) -> usize {
-    ((value | 1).ilog2() as usize * 9 + 73) / 64
-}
-
-fn put_varint(mut value: u64, dst: &mut impl BufMut) {
-    while value >= 0x80 {
-        dst.put_u8(value as u8 | 0x80);
-        value >>= 7;
-    }
-    dst.put_u8(value as u8);
+/// Encoded length of length-delimited field `field` holding `content` bytes.
+fn field_len(field: u32, content: usize) -> usize {
+    key_len(field) + encoded_len_varint(content as u64) + content
 }
 
 /// Bytes past the packed length that `pack_varints` may write: it stores each id below 2^28 as a
@@ -153,7 +133,7 @@ mod tests {
         values
     }
 
-    fn put<T: PackedId>(path: &[u8], ids: &[T]) -> Vec<u8> {
+    fn put<T: PackedId>(path: &[u32], ids: &[T]) -> Vec<u8> {
         let mut bytes = Vec::new();
         put_packed_ids(path, ids, &mut bytes);
         bytes
@@ -164,31 +144,27 @@ mod tests {
         let unsigned: Vec<u32> = sample().iter().map(|&value| value as u32).collect();
         let mut expected = Vec::new();
         prost::encoding::uint32::encode_packed(1, &unsigned, &mut expected);
-        assert_eq!(put(&[key(1)], &unsigned), expected);
+        assert_eq!(put(&[1], &unsigned), expected);
 
         // Half of these are negative: ten bytes each.
         let signed: Vec<i64> = sample().iter().map(|&value| value as i64).collect();
         let mut expected = Vec::new();
         prost::encoding::int64::encode_packed(1, &signed, &mut expected);
-        assert_eq!(put(&[key(1)], &signed), expected);
+        assert_eq!(put(&[1], &signed), expected);
     }
 
     #[test]
     fn enclosing_messages_carry_the_lengths_prost_writes() {
-        // `outer { middle = 3 { inner = 1 { ids = 1 } } }`, built with prost's own field writers.
+        // `outer { middle = 300 { inner = 1 { ids = 1 } } }`, built with prost's own field
+        // writers. Field 300 has a two-byte key.
         for ids in [vec![], vec![0u32], vec![300; 200], vec![u32::MAX; 20_000]] {
             let mut packed = Vec::new();
             prost::encoding::uint32::encode_packed(1, &ids, &mut packed);
             let mut inner = Vec::new();
             prost::encoding::bytes::encode(1, &packed, &mut inner);
             let mut expected = Vec::new();
-            prost::encoding::bytes::encode(3, &inner, &mut expected);
-            assert_eq!(
-                put(&[key(3), key(1), key(1)], &ids),
-                expected,
-                "{} ids",
-                ids.len()
-            );
+            prost::encoding::bytes::encode(300, &inner, &mut expected);
+            assert_eq!(put(&[300, 1, 1], &ids), expected, "{} ids", ids.len());
         }
     }
 }

@@ -9,7 +9,6 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, bail, ensure};
@@ -391,8 +390,6 @@ pub(crate) async fn generate(
     generate_stream::<TokenIdsPrompt, _>(
         channel,
         tonic::Request::new(request),
-        GRPC_SERVICE,
-        "Generate",
         "/sglang.api.v1.SglangService/Generate",
     )
     .await
@@ -401,8 +398,8 @@ pub(crate) async fn generate(
 /// Fixed-size pool of independent HTTP/2 connections. Generation calls are
 /// round-robined so high concurrency does not funnel through one codec task.
 pub struct Pool {
-    channels: Vec<Channel>,
-    next: AtomicUsize,
+    streams: GrpcChannelPool,
+    control: Channel,
 }
 
 impl Pool {
@@ -411,36 +408,32 @@ impl Pool {
         cfg: &GrpcTransportConfig,
         deadline: Instant,
     ) -> Result<Self, DynamoError> {
-        let pool = connect_pool(uri, *cfg, deadline).await?;
-        let channels = (0..pool.len()).map(|_| pool.next_channel()).collect();
-        Ok(Self {
-            channels,
-            next: AtomicUsize::new(0),
-        })
+        let streams = connect_pool(uri, *cfg, deadline).await?;
+        let control = streams.next_channel();
+        Ok(Self { streams, control })
     }
 
     #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> usize {
-        self.channels.len()
+        self.streams.len()
     }
 
     pub fn stream_channel(&self) -> Channel {
-        let index = self.next.fetch_add(1, Ordering::Relaxed) % self.channels.len();
-        self.channels[index].clone()
+        self.streams.next_channel()
     }
 
     pub fn control_client(&self) -> Client {
-        client_from_channel(self.channels[0].clone())
+        client_from_channel(self.control.clone())
     }
 
     #[cfg(test)]
     pub(crate) fn lazy(uri: &GrpcEndpoint) -> Self {
-        let channel = tonic::transport::Endpoint::from_shared(uri.as_str().to_string())
+        let control = tonic::transport::Endpoint::from_shared(uri.as_str().to_string())
             .expect("a validated endpoint")
             .connect_lazy();
         Self {
-            channels: vec![channel],
-            next: AtomicUsize::new(0),
+            streams: GrpcChannelPool::from_channels(vec![control.clone()]),
+            control,
         }
     }
 }

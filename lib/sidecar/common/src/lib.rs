@@ -10,7 +10,7 @@ mod args;
 mod endpoint;
 mod error;
 mod json;
-pub mod packed_ids;
+mod packed_ids;
 mod prompt_codec;
 mod run;
 mod transport;
@@ -35,7 +35,7 @@ pub mod v14 {
 
         include!("prompt_codec.rs");
     }
-    pub use prompt_codec::{PromptCodec, PromptField, encode_prompt_request, generate_stream};
+    pub use prompt_codec::{PromptField, encode_prompt_request, generate_stream};
 }
 
 pub use args::{GrpcTransportArgs, GrpcTransportConfig, SidecarArgs};
@@ -47,7 +47,7 @@ pub use error::{
 pub use json::{json_to_struct, struct_to_json};
 #[cfg(feature = "tonic-v14")]
 pub use json::{json_to_struct_v14, struct_to_json_v14};
-pub use prompt_codec::{PromptCodec, PromptField, encode_prompt_request, generate_stream};
+pub use prompt_codec::{PromptField, encode_prompt_request, generate_stream};
 pub use transport::{
     DEFAULT_MAX_GRPC_MESSAGE_SIZE, GrpcChannelPool, format_error_chain, startup_deadline,
 };

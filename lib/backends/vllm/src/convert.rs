@@ -13,7 +13,6 @@ use dynamo_frontend_protocols::worker::{preprocessed_mm_identifier, preprocessed
 use serde::Deserialize;
 
 use crate::client;
-use dynamo_sidecar_common::packed_ids::key;
 use dynamo_sidecar_common::v14::PromptField;
 use dynamo_sidecar_common::{json_to_struct_v14, struct_to_json_v14};
 
@@ -1745,7 +1744,7 @@ pub(crate) struct TokenIdsPrompt;
 impl PromptField for TokenIdsPrompt {
     type Request = pb::GenerateRequest;
     type Id = u32;
-    const PATH: &'static [u8] = &[key(4), key(1)];
+    const PATH: &'static [u32] = &[4, 1];
 
     fn take_ids(request: &mut pb::GenerateRequest) -> Option<Vec<u32>> {
         match request.prompt.take() {

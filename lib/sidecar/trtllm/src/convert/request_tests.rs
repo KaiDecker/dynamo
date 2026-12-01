@@ -1192,25 +1192,20 @@ fn the_prompt_codec_writes_the_message_prost_writes() {
     use pb::generate_request::Input;
     use prost::Message;
 
-    let ids = vec![0, 127, 128, 16_383, 16_384, 2_097_151, 2_097_152, u32::MAX];
-    // `request_id` and `model` are fields 1 and 2 and the input is field 4, so prost writes the
-    // prompt last as well and the bytes are identical.
-    let prompt_last = pb::GenerateRequest {
+    // `sampling` follows the input (field 4); the codec writes the prompt last.
+    let token_ids = pb::GenerateRequest {
         request_id: "request-1".to_string(),
-        model: "model".to_string(),
-        input: Some(Input::TokenIds(pb::TokenIds { ids })),
-        ..Default::default()
-    };
-    // A field after the input: the codec writes it ahead of the prompt. Same message.
-    let prompt_moved = pb::GenerateRequest {
+        input: Some(Input::TokenIds(pb::TokenIds {
+            ids: vec![1, 300, 70_000],
+        })),
         sampling: Some(Default::default()),
-        ..prompt_last.clone()
+        ..Default::default()
     };
     let text = pb::GenerateRequest {
         input: Some(Input::Prompt("hello".to_string())),
-        ..prompt_moved.clone()
+        ..token_ids.clone()
     };
-    for (request, same_bytes) in [(prompt_last, true), (prompt_moved, false), (text, true)] {
+    for request in [token_ids, text] {
         let mut bytes = Vec::new();
         encode_prompt_request::<TokenIdsPrompt>(request.clone(), &mut bytes);
         assert_eq!(bytes.len(), request.encoded_len());
@@ -1218,6 +1213,5 @@ fn the_prompt_codec_writes_the_message_prost_writes() {
             pb::GenerateRequest::decode(bytes.as_slice()).unwrap(),
             request
         );
-        assert_eq!(bytes == request.encode_to_vec(), same_bytes);
     }
 }

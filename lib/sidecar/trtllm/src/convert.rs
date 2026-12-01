@@ -23,7 +23,6 @@ use dynamo_backend_common::{
 use dynamo_kv_events::zmq_wire::IMAGE_ROUTING_UUID_PREFIX;
 
 use dynamo_sidecar_common::PromptField;
-use dynamo_sidecar_common::packed_ids::key;
 
 use crate::client::{self, ModelLimits};
 use crate::disagg;
@@ -1325,7 +1324,7 @@ pub(crate) struct TokenIdsPrompt;
 impl PromptField for TokenIdsPrompt {
     type Request = pb::GenerateRequest;
     type Id = u32;
-    const PATH: &'static [u8] = &[key(4), key(1)];
+    const PATH: &'static [u32] = &[4, 1];
 
     fn take_ids(request: &mut pb::GenerateRequest) -> Option<Vec<u32>> {
         match request.input.take() {

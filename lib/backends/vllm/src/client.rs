@@ -179,8 +179,6 @@ impl VllmClient {
         generate_stream::<TokenIdsPrompt, _>(
             self.pool.next_channel(),
             request,
-            INFERENCE_SERVICE,
-            "GenerateStream",
             "/vllm.Inference/GenerateStream",
         )
         .await

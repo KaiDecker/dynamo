@@ -45,8 +45,6 @@ pub async fn generate_stream(
     dynamo_sidecar_common::generate_stream::<TokenIdsPrompt, _>(
         channel,
         request,
-        "openengine.v1.Inference",
-        "Generate",
         "/openengine.v1.Inference/Generate",
     )
     .await
